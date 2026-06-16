@@ -66,8 +66,29 @@
               <el-option label="待核对" value="unmatched" />
               <el-option label="已处理" value="reconciled" />
             </el-select>
+            <el-button
+              v-if="selectedRecords.length > 0"
+              type="primary"
+              style="margin-left: 12px"
+              @click="openBatchDialog"
+            >
+              批量处理（{{ selectedRecords.length }}）
+            </el-button>
+            <el-button
+              v-if="selectedRecords.length > 0"
+              style="margin-left: 8px"
+              @click="clearSelection"
+            >
+              取消选择
+            </el-button>
           </div>
-          <el-table :data="filteredRecords" v-loading="store.loading">
+          <el-table
+            :data="filteredRecords"
+            v-loading="store.loading"
+            ref="tableRef"
+            @selection-change="handleSelectionChange"
+          >
+            <el-table-column v-if="filterStatus === 'unmatched' || !filterStatus" type="selection" width="50" :selectable="isSelectable" />
             <el-table-column label="日期" width="120">
               <template #default="{ row }">{{ row.date }}</template>
             </el-table-column>
@@ -217,6 +238,28 @@
       </template>
     </el-dialog>
 
+    <el-dialog v-model="batchDialogVisible" title="批量处理差异" width="500px">
+      <div class="batch-info">
+        <el-alert type="info" :closable="false" style="margin-bottom: 16px">
+          <template #title>
+            已选择 {{ selectedRecords.length }} 条待核对记录，将统一标记为已处理
+          </template>
+        </el-alert>
+        <el-form label-width="100px">
+          <el-form-item label="处理人" required>
+            <el-input v-model="batchForm.reconciledBy" placeholder="请输入处理人姓名" />
+          </el-form-item>
+          <el-form-item label="处理说明">
+            <el-input v-model="batchForm.remark" type="textarea" :rows="3" placeholder="请说明差异原因（可选）" />
+          </el-form-item>
+        </el-form>
+      </div>
+      <template #footer>
+        <el-button @click="batchDialogVisible = false">取消</el-button>
+        <el-button type="primary" @click="confirmBatch">确认批量处理</el-button>
+      </template>
+    </el-dialog>
+
     <el-dialog v-model="addPlatformDialogVisible" title="新增平台流水" width="500px">
       <el-form :model="platformForm" :rules="platformRules" ref="platformFormRef" label-width="100px">
         <el-form-item label="交易单号" prop="transactionNo">
@@ -299,7 +342,7 @@
 
 <script setup lang="ts">
 import { ref, reactive, computed, onMounted } from 'vue'
-import { ElMessage, type FormInstance, type FormRules } from 'element-plus'
+import { ElMessage, ElMessageBox, type FormInstance, type FormRules } from 'element-plus'
 import dayjs from 'dayjs'
 import { useAppStore } from '../stores'
 import { reconciliationApi, platformTxApi, storeAccountApi } from '../api'
@@ -313,17 +356,25 @@ const activeTab = ref('records')
 const filterStatus = ref('')
 const stats = ref({ total: 0, matched: 0, unmatched: 0, reconciled: 0, totalDiff: 0 })
 
+const tableRef = ref()
 const reconcileDialogVisible = ref(false)
+const batchDialogVisible = ref(false)
 const addPlatformDialogVisible = ref(false)
 const addStoreDialogVisible = ref(false)
 const currentRecord = ref<ReconciliationRecord | null>(null)
 const platformTxs = ref<PlatformTransaction[]>([])
 const storeTxs = ref<StoreAccount[]>([])
+const selectedRecords = ref<ReconciliationRecord[]>([])
 
 const platformFormRef = ref<FormInstance>()
 const storeFormRef = ref<FormInstance>()
 
 const reconcileForm = reactive({
+  reconciledBy: '',
+  remark: ''
+})
+
+const batchForm = reactive({
   reconciledBy: '',
   remark: ''
 })
@@ -369,10 +420,26 @@ const filteredRecords = computed(() => {
   return store.reconciliationRecords.filter(r => r.status === filterStatus.value)
 })
 
+function isSelectable(row: ReconciliationRecord) {
+  return row.status === 'unmatched'
+}
+
+function handleSelectionChange(selection: ReconciliationRecord[]) {
+  selectedRecords.value = selection
+}
+
+function clearSelection() {
+  if (tableRef.value) {
+    tableRef.value.clearSelection()
+  }
+  selectedRecords.value = []
+}
+
 async function performReconciliation() {
   try {
     await reconciliationApi.perform(currentDate.value)
     ElMessage.success('对账完成')
+    clearSelection()
     await loadReconciliation()
     await loadStats()
   } catch (e: any) {
@@ -396,10 +463,39 @@ async function confirmReconcile() {
     await reconciliationApi.reconcile(currentRecord.value.id, reconcileForm.reconciledBy, reconcileForm.remark)
     ElMessage.success('处理成功')
     reconcileDialogVisible.value = false
+    clearSelection()
     await loadReconciliation()
     await loadStats()
   } catch (e: any) {
     ElMessage.error(e.message || '处理失败')
+  }
+}
+
+function openBatchDialog() {
+  if (selectedRecords.value.length === 0) {
+    ElMessage.warning('请先选择要处理的记录')
+    return
+  }
+  batchForm.reconciledBy = ''
+  batchForm.remark = ''
+  batchDialogVisible.value = true
+}
+
+async function confirmBatch() {
+  if (!batchForm.reconciledBy) {
+    ElMessage.warning('请输入处理人')
+    return
+  }
+  try {
+    const ids = selectedRecords.value.map(r => r.id)
+    const result = await reconciliationApi.batchReconcile(ids, batchForm.reconciledBy, batchForm.remark) as any
+    ElMessage.success(`成功处理 ${result.count} 条记录`)
+    batchDialogVisible.value = false
+    clearSelection()
+    await loadReconciliation()
+    await loadStats()
+  } catch (e: any) {
+    ElMessage.error(e.message || '批量处理失败')
   }
 }
 
@@ -534,6 +630,8 @@ onMounted(async () => {
 
 .filter-bar {
   margin-bottom: 16px;
+  display: flex;
+  align-items: center;
 }
 
 .tabs-header {
@@ -573,7 +671,7 @@ onMounted(async () => {
   font-weight: 600;
 }
 
-.reconcile-form {
+.reconcile-form, .batch-info {
   padding: 16px 0;
 }
 </style>

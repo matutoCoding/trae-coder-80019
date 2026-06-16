@@ -5,6 +5,37 @@
         <div class="card-header">
           <span class="title">工位排期</span>
           <div class="header-actions">
+            <el-select
+              v-model="viewMode"
+              style="width: 120px; margin-right: 12px"
+              @change="handleViewModeChange"
+            >
+              <el-option label="按工位视图" value="station" />
+              <el-option label="按技师视图" value="mechanic" />
+            </el-select>
+            <el-select
+              v-if="viewMode === 'mechanic'"
+              v-model="filterMechanic"
+              placeholder="选择技师"
+              style="width: 140px; margin-right: 12px"
+              clearable
+            >
+              <el-option v-for="m in allMechanics" :key="m" :label="m" :value="m" />
+            </el-select>
+            <el-select
+              v-model="filterServiceType"
+              placeholder="服务类型"
+              style="width: 140px; margin-right: 12px"
+              clearable
+            >
+              <el-option label="常规保养" value="常规保养" />
+              <el-option label="轮胎更换" value="轮胎更换" />
+              <el-option label="刹车检修" value="刹车检修" />
+              <el-option label="发动机维修" value="发动机维修" />
+              <el-option label="钣金喷漆" value="钣金喷漆" />
+              <el-option label="空调检修" value="空调检修" />
+              <el-option label="故障诊断" value="故障诊断" />
+            </el-select>
             <el-button-group>
               <el-button @click="changeDate(-1)">
                 <el-icon><ArrowLeft /></el-icon>
@@ -35,9 +66,9 @@
         </div>
       </template>
 
-      <div class="schedule-container">
+      <div class="schedule-container" @mousemove="handleMouseMove" @mouseup="handleMouseUp" @mouseleave="handleMouseUp">
         <div class="time-header">
-          <div class="station-label">工位</div>
+          <div class="station-label">{{ viewMode === 'station' ? '工位' : '技师' }}</div>
           <div class="time-slots">
             <div v-for="hour in timeSlots" :key="hour" class="time-slot" :class="{ 'work-hour': isWorkHour(hour) }">
               {{ String(hour).padStart(2, '0') }}:00
@@ -46,27 +77,80 @@
         </div>
 
         <div class="schedule-body">
-          <div v-for="station in activeStations" :key="station.id" class="station-row">
-            <div class="station-cell">
-              <div class="station-name">{{ station.name }}</div>
-              <div class="station-type">{{ stationTypeLabels[station.type] }}</div>
-            </div>
-            <div class="booking-area" ref="bookingAreaRef">
-              <div
-                v-for="booking in getStationBookings(station.id)"
-                :key="booking.id"
-                class="booking-block"
-                :style="getBookingStyle(booking)"
-                :class="{ 'is-merged': booking.isMerged, ...getStatusClass(booking.status) }"
-                @click="showBookingDetail(booking)"
-              >
-                <div class="booking-plate">{{ getVehiclePlate(booking.vehicleId) }}</div>
-                <div class="booking-time">{{ formatBookingTime(booking) }}</div>
-                <div class="booking-service">{{ booking.serviceType }}</div>
-                <el-icon v-if="booking.isMerged" class="merge-icon"><Link /></el-icon>
+          <template v-if="viewMode === 'station'">
+            <div v-for="station in activeStations" :key="station.id" class="station-row" :data-station-id="station.id">
+              <div class="station-cell">
+                <div class="station-name">{{ station.name }}</div>
+                <div class="station-type">{{ stationTypeLabels[station.type] }}</div>
+              </div>
+              <div class="booking-area" ref="bookingAreaRef">
+                <div
+                  v-for="booking in getStationBookings(station.id)"
+                  :key="booking.id"
+                  class="booking-block"
+                  :style="getBookingStyle(booking)"
+                  :class="{
+                    'is-merged': booking.isMerged,
+                    ...getStatusClass(booking.status),
+                    'is-dragging': dragState.bookingId === booking.id && dragState.mode,
+                    'is-resizing-left': resizeState.bookingId === booking.id && resizeState.edge === 'left',
+                    'is-resizing-right': resizeState.bookingId === booking.id && resizeState.edge === 'right'
+                  }"
+                  @click="showBookingDetail(booking)"
+                  @mousedown.stop="handleBlockMouseDown($event, booking)"
+                >
+                  <div
+                    v-if="booking.status !== 'cancelled'"
+                    class="resize-handle resize-handle-left"
+                    @mousedown.stop="handleResizeStart($event, booking, 'left')"
+                  ></div>
+                  <div class="booking-content">
+                    <div class="booking-plate">{{ getVehiclePlate(booking.vehicleId) }}</div>
+                    <div class="booking-time">{{ formatBookingTime(booking) }}</div>
+                    <div class="booking-service">{{ booking.serviceType }}</div>
+                    <div class="booking-mechanic" v-if="booking.mechanic">{{ booking.mechanic }}</div>
+                    <el-icon v-if="booking.isMerged" class="merge-icon"><Link /></el-icon>
+                  </div>
+                  <div
+                    v-if="booking.status !== 'cancelled'"
+                    class="resize-handle resize-handle-right"
+                    @mousedown.stop="handleResizeStart($event, booking, 'right')"
+                  ></div>
+                </div>
               </div>
             </div>
-          </div>
+          </template>
+
+          <template v-else>
+            <div v-for="mechanic in displayMechanics" :key="mechanic" class="station-row">
+              <div class="station-cell">
+                <div class="station-name">{{ mechanic }}</div>
+                <div class="station-type">技师</div>
+              </div>
+              <div class="booking-area">
+                <div
+                  v-for="booking in getMechanicBookings(mechanic)"
+                  :key="booking.id"
+                  class="booking-block"
+                  :style="getBookingStyle(booking)"
+                  :class="{
+                    'is-merged': booking.isMerged,
+                    ...getStatusClass(booking.status)
+                  }"
+                  @click="showBookingDetail(booking)"
+                >
+                  <div class="booking-content">
+                    <div class="booking-plate">{{ getVehiclePlate(booking.vehicleId) }}</div>
+                    <div class="booking-time">{{ formatBookingTime(booking) }}</div>
+                    <div class="booking-service">{{ booking.serviceType }}</div>
+                    <div class="booking-station">{{ getStationName(booking.stationId) }}</div>
+                    <el-icon v-if="booking.isMerged" class="merge-icon"><Link /></el-icon>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <el-empty v-if="displayMechanics.length === 0" description="当前日期暂无技师工单" />
+          </template>
         </div>
       </div>
 
@@ -86,6 +170,9 @@
         <div class="legend-item">
           <span class="legend-color merged"></span>
           <span>已合并</span>
+        </div>
+        <div class="legend-item" v-if="viewMode === 'station'">
+          <span class="legend-tip">💡 拖拽可移动工位，左右边缘可调整时间</span>
         </div>
       </div>
     </el-card>
@@ -186,10 +273,15 @@
               placeholder="选择拆分时间点"
               style="width: 100%"
               value-format="YYYY-MM-DD HH:mm:ss"
-              :disabled-date="disabledSplitDate"
+              :disabled-time="disabledSplitTime"
             />
           </el-form-item>
         </el-form>
+        <el-alert type="info" :closable="false" style="margin-top: 12px">
+          <template #title>
+            将在指定时间点将预约拆分为两段
+          </template>
+        </el-alert>
       </div>
       <template #footer>
         <el-button @click="splitDialogVisible = false">取消</el-button>
@@ -200,7 +292,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, reactive, computed, onMounted } from 'vue'
+import { ref, reactive, computed, onMounted, nextTick } from 'vue'
 import { ElMessage, type FormInstance, type FormRules } from 'element-plus'
 import dayjs from 'dayjs'
 import { useAppStore } from '../stores'
@@ -213,6 +305,10 @@ const store = useAppStore()
 const currentDate = ref(dayjs().format('YYYY-MM-DD'))
 const timeSlots = Array.from({ length: 24 }, (_, i) => i)
 const bookingAreaRef = ref<HTMLElement>()
+
+const viewMode = ref<'station' | 'mechanic'>('station')
+const filterMechanic = ref('')
+const filterServiceType = ref('')
 
 const detailDialogVisible = ref(false)
 const dialogVisible = ref(false)
@@ -235,11 +331,51 @@ const form = reactive({
   autoMerge: true
 })
 
+const dragState = reactive({
+  bookingId: '',
+  mode: '' as '' | 'move',
+  startX: 0,
+  startY: 0,
+  originalStationId: '',
+  originalStartTime: '',
+  originalEndTime: '',
+  pixelPerMs: 1
+})
+
+const resizeState = reactive({
+  bookingId: '',
+  edge: '' as '' | 'left' | 'right',
+  startX: 0,
+  originalStartTime: '',
+  originalEndTime: '',
+  pixelPerMs: 1
+})
+
+const validateTimeRange = (rule: any, value: any, callback: any) => {
+  if (!form.startTime || !form.endTime) {
+    callback()
+    return
+  }
+  const startMs = dayjs(form.startTime).valueOf()
+  const endMs = dayjs(form.endTime).valueOf()
+  if (endMs <= startMs) {
+    callback(new Error('结束时间必须晚于开始时间'))
+  } else {
+    callback()
+  }
+}
+
 const rules: FormRules = {
   stationId: [{ required: true, message: '请选择工位', trigger: 'change' }],
   vehicleId: [{ required: true, message: '请选择车辆', trigger: 'change' }],
-  startTime: [{ required: true, message: '请选择开始时间', trigger: 'change' }],
-  endTime: [{ required: true, message: '请选择结束时间', trigger: 'change' }],
+  startTime: [
+    { required: true, message: '请选择开始时间', trigger: 'change' },
+    { validator: validateTimeRange, trigger: 'change' }
+  ],
+  endTime: [
+    { required: true, message: '请选择结束时间', trigger: 'change' },
+    { validator: validateTimeRange, trigger: 'change' }
+  ],
   serviceType: [{ required: true, message: '请选择服务类型', trigger: 'change' }],
   status: [{ required: true, message: '请选择状态', trigger: 'change' }]
 }
@@ -248,12 +384,43 @@ const activeStations = computed(() => {
   return store.stations.filter(s => s.status === 'active')
 })
 
+const allMechanics = computed(() => {
+  const set = new Set<string>()
+  store.bookings.forEach(b => {
+    if (b.mechanic) set.add(b.mechanic)
+  })
+  return Array.from(set)
+})
+
+const displayMechanics = computed(() => {
+  let bookings = store.bookings.filter(b => {
+    if (b.status === 'cancelled') return false
+    const bookingStart = dayjs(b.startTime)
+    const bookingEnd = dayjs(b.endTime)
+    if (!(bookingEnd.isAfter(dayStart.value) && bookingStart.isBefore(dayEnd.value))) return false
+    if (filterServiceType.value && b.serviceType !== filterServiceType.value) return false
+    return true
+  })
+  const set = new Set<string>()
+  bookings.forEach(b => {
+    if (b.mechanic) {
+      if (filterMechanic.value && b.mechanic !== filterMechanic.value) return
+      set.add(b.mechanic)
+    }
+  })
+  return Array.from(set)
+})
+
 const dayStart = computed(() => dayjs(currentDate.value).startOf('day'))
 const dayEnd = computed(() => dayjs(currentDate.value).endOf('day'))
 const dayDuration = computed(() => dayEnd.value.valueOf() - dayStart.value.valueOf())
 
 function isWorkHour(hour: number) {
   return hour >= 8 && hour <= 20
+}
+
+function handleViewModeChange() {
+  loadBookings()
 }
 
 function changeDate(delta: number) {
@@ -266,13 +433,30 @@ function goToday() {
   loadBookings()
 }
 
+function applyBookingFilters(b: Booking) {
+  if (filterServiceType.value && b.serviceType !== filterServiceType.value) return false
+  return true
+}
+
 function getStationBookings(stationId: string) {
   return store.bookings.filter(b => {
     if (b.stationId !== stationId) return false
     if (b.status === 'cancelled') return false
     const bookingStart = dayjs(b.startTime)
     const bookingEnd = dayjs(b.endTime)
-    return bookingEnd.isAfter(dayStart.value) && bookingStart.isBefore(dayEnd.value)
+    if (!(bookingEnd.isAfter(dayStart.value) && bookingStart.isBefore(dayEnd.value))) return false
+    return applyBookingFilters(b)
+  })
+}
+
+function getMechanicBookings(mechanic: string) {
+  return store.bookings.filter(b => {
+    if (b.mechanic !== mechanic) return false
+    if (b.status === 'cancelled') return false
+    const bookingStart = dayjs(b.startTime)
+    const bookingEnd = dayjs(b.endTime)
+    if (!(bookingEnd.isAfter(dayStart.value) && bookingStart.isBefore(dayEnd.value))) return false
+    return applyBookingFilters(b)
   })
 }
 
@@ -317,6 +501,7 @@ function calculateDuration(booking: Booking) {
 }
 
 function showBookingDetail(booking: Booking) {
+  if (dragState.mode || resizeState.edge) return
   currentBooking.value = booking
   detailDialogVisible.value = true
 }
@@ -363,12 +548,209 @@ function openSplitFromDetail() {
   splitDialogVisible.value = true
 }
 
-function disabledSplitDate(date: Date) {
-  if (!currentBooking.value) return true
-  const start = dayjs(currentBooking.value.startTime).valueOf()
-  const end = dayjs(currentBooking.value.endTime).valueOf()
-  const target = date.getTime()
-  return target <= start || target >= end
+function disabledSplitTime(date: Date) {
+  if (!currentBooking.value || !date) {
+    return {
+      disabledHours: () => [],
+      disabledMinutes: () => [],
+      disabledSeconds: () => []
+    }
+  }
+
+  const start = dayjs(currentBooking.value.startTime)
+  const end = dayjs(currentBooking.value.endTime)
+  const targetDate = dayjs(date)
+
+  const startDate = start.format('YYYY-MM-DD')
+  const endDate = end.format('YYYY-MM-DD')
+  const currentDate = targetDate.format('YYYY-MM-DD')
+
+  if (currentDate < startDate || currentDate > endDate) {
+    return {
+      disabledHours: () => Array.from({ length: 24 }, (_, i) => i),
+      disabledMinutes: () => Array.from({ length: 60 }, (_, i) => i),
+      disabledSeconds: () => Array.from({ length: 60 }, (_, i) => i)
+    }
+  }
+
+  const startHour = start.hour()
+  const startMin = start.minute()
+  const endHour = end.hour()
+  const endMin = end.minute()
+
+  const disabledHours: number[] = []
+  for (let h = 0; h < 24; h++) {
+    if (currentDate === startDate && currentDate === endDate) {
+      if (h < startHour || h > endHour) disabledHours.push(h)
+    } else if (currentDate === startDate) {
+      if (h < startHour) disabledHours.push(h)
+    } else if (currentDate === endDate) {
+      if (h > endHour) disabledHours.push(h)
+    }
+  }
+
+  const disabledMinutes = (hour: number): number[] => {
+    const result: number[] = []
+    for (let m = 0; m < 60; m++) {
+      if (currentDate === startDate && currentDate === endDate) {
+        if (hour === startHour && m <= startMin) result.push(m)
+        else if (hour === endHour && m >= endMin) result.push(m)
+      } else if (currentDate === startDate) {
+        if (hour === startHour && m <= startMin) result.push(m)
+      } else if (currentDate === endDate) {
+        if (hour === endHour && m >= endMin) result.push(m)
+      }
+    }
+    return result
+  }
+
+  return {
+    disabledHours: () => disabledHours,
+    disabledMinutes,
+    disabledSeconds: () => [0]
+  }
+}
+
+function handleBlockMouseDown(e: MouseEvent, booking: Booking) {
+  if (booking.status === 'cancelled') return
+  if (viewMode.value !== 'station') return
+  if ((e.target as HTMLElement).classList.contains('resize-handle')) return
+
+  const area = e.currentTarget?.parentElement
+  if (!area) return
+  const areaRect = area.getBoundingClientRect()
+  const pixelPerMs = areaRect.width / dayDuration.value
+
+  Object.assign(dragState, {
+    bookingId: booking.id,
+    mode: 'move',
+    startX: e.clientX,
+    startY: e.clientY,
+    originalStationId: booking.stationId,
+    originalStartTime: booking.startTime,
+    originalEndTime: booking.endTime,
+    pixelPerMs
+  })
+}
+
+function handleResizeStart(e: MouseEvent, booking: Booking, edge: 'left' | 'right') {
+  if (booking.status === 'cancelled') return
+  const area = (e.currentTarget as HTMLElement).parentElement?.parentElement
+  if (!area) return
+  const areaRect = area.getBoundingClientRect()
+  const pixelPerMs = areaRect.width / dayDuration.value
+
+  Object.assign(resizeState, {
+    bookingId: booking.id,
+    edge,
+    startX: e.clientX,
+    originalStartTime: booking.startTime,
+    originalEndTime: booking.endTime,
+    pixelPerMs
+  })
+}
+
+async function handleMouseMove(e: MouseEvent) {
+  if (!dragState.mode && !resizeState.edge) return
+
+  if (dragState.mode === 'move' && dragState.bookingId) {
+    const dx = e.clientX - dragState.startX
+    const dy = e.clientY - dragState.startY
+
+    const originalStart = dayjs(dragState.originalStartTime)
+    const originalEnd = dayjs(dragState.originalEndTime)
+    const durationMs = originalEnd.valueOf() - originalStart.valueOf()
+
+    const snapMinutes = 30
+    let deltaMs = Math.round((dx / dragState.pixelPerMs) / (snapMinutes * 60 * 1000)) * (snapMinutes * 60 * 1000)
+
+    const newStart = originalStart.add(deltaMs, 'ms')
+    const newEnd = newStart.add(durationMs, 'ms')
+
+    const targetBooking = store.bookings.find(b => b.id === dragState.bookingId)
+    if (targetBooking) {
+      targetBooking.startTime = newStart.format('YYYY-MM-DD HH:mm:ss')
+      targetBooking.endTime = newEnd.format('YYYY-MM-DD HH:mm:ss')
+
+      const rowEl = (e.target as HTMLElement).closest('.station-row') as HTMLElement | null
+      if (rowEl) {
+        const newStationId = rowEl.dataset.stationId
+        if (newStationId) {
+          targetBooking.stationId = newStationId
+        }
+      }
+    }
+  }
+
+  if (resizeState.edge && resizeState.bookingId) {
+    const dx = e.clientX - resizeState.startX
+    const snapMinutes = 30
+    let deltaMs = Math.round((dx / resizeState.pixelPerMs) / (snapMinutes * 60 * 1000)) * (snapMinutes * 60 * 1000)
+
+    const targetBooking = store.bookings.find(b => b.id === resizeState.bookingId)
+    if (targetBooking) {
+      if (resizeState.edge === 'left') {
+        const originalStart = dayjs(resizeState.originalStartTime)
+        const newStart = originalStart.add(deltaMs, 'ms')
+        const endTime = dayjs(resizeState.originalEndTime)
+        if (newStart.valueOf() >= endTime.valueOf()) return
+        targetBooking.startTime = newStart.format('YYYY-MM-DD HH:mm:ss')
+      } else {
+        const originalEnd = dayjs(resizeState.originalEndTime)
+        const newEnd = originalEnd.add(deltaMs, 'ms')
+        const startTime = dayjs(resizeState.originalStartTime)
+        if (newEnd.valueOf() <= startTime.valueOf()) return
+        targetBooking.endTime = newEnd.format('YYYY-MM-DD HH:mm:ss')
+      }
+    }
+  }
+}
+
+async function handleMouseUp() {
+  if (dragState.mode === 'move' && dragState.bookingId) {
+    const booking = store.bookings.find(b => b.id === dragState.bookingId)
+    if (booking) {
+      try {
+        const changedStation = booking.stationId !== dragState.originalStationId
+        const changedTime = booking.startTime !== dragState.originalStartTime || booking.endTime !== dragState.originalEndTime
+        if (changedStation || changedTime) {
+          await bookingApi.update(booking.id, {
+            stationId: booking.stationId,
+            startTime: booking.startTime,
+            endTime: booking.endTime
+          })
+          ElMessage.success('调整成功')
+        }
+      } catch (e: any) {
+        booking.stationId = dragState.originalStationId
+        booking.startTime = dragState.originalStartTime
+        booking.endTime = dragState.originalEndTime
+        ElMessage.error(e.message || '目标工位该时段已被占用')
+      }
+    }
+    Object.assign(dragState, { bookingId: '', mode: '', startX: 0, startY: 0 })
+  }
+
+  if (resizeState.edge && resizeState.bookingId) {
+    const booking = store.bookings.find(b => b.id === resizeState.bookingId)
+    if (booking) {
+      try {
+        const changed = booking.startTime !== resizeState.originalStartTime || booking.endTime !== resizeState.originalEndTime
+        if (changed) {
+          await bookingApi.update(booking.id, {
+            startTime: booking.startTime,
+            endTime: booking.endTime
+          })
+          ElMessage.success('时间调整成功')
+        }
+      } catch (e: any) {
+        booking.startTime = resizeState.originalStartTime
+        booking.endTime = resizeState.originalEndTime
+        ElMessage.error(e.message || '调整失败，该时段已被占用')
+      }
+    }
+    Object.assign(resizeState, { bookingId: '', edge: '', startX: 0 })
+  }
 }
 
 async function handleSubmit() {
@@ -441,6 +823,7 @@ onMounted(() => {
   border: 1px solid #e4e7ed;
   border-radius: 4px;
   overflow: hidden;
+  user-select: none;
 }
 
 .time-header {
@@ -537,18 +920,53 @@ onMounted(() => {
   top: 8px;
   bottom: 8px;
   border-radius: 4px;
-  padding: 6px 8px;
-  cursor: pointer;
-  transition: all 0.2s;
+  padding: 0;
+  cursor: grab;
+  transition: transform 0.1s, box-shadow 0.1s;
   overflow: hidden;
   min-width: 60px;
   z-index: 1;
+  display: flex;
 }
 
 .booking-block:hover {
-  transform: scale(1.02);
-  z-index: 5;
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
+  z-index: 5;
+}
+
+.booking-block.is-dragging {
+  cursor: grabbing;
+  opacity: 0.85;
+  transform: scale(1.02);
+  z-index: 20;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.25);
+}
+
+.booking-content {
+  padding: 6px 8px;
+  flex: 1;
+  min-width: 0;
+  position: relative;
+}
+
+.resize-handle {
+  width: 6px;
+  cursor: ew-resize;
+  position: relative;
+  z-index: 2;
+  flex-shrink: 0;
+}
+
+.resize-handle:hover {
+  background: rgba(255, 255, 255, 0.3);
+}
+
+.resize-handle-left {
+  border-radius: 4px 0 0 4px;
+}
+
+.resize-handle-right {
+  border-radius: 0 4px 4px 0;
 }
 
 .booking-block.status-scheduled {
@@ -594,6 +1012,16 @@ onMounted(() => {
   text-overflow: ellipsis;
 }
 
+.booking-mechanic, .booking-station {
+  font-size: 10px;
+  opacity: 0.85;
+  background: rgba(0, 0, 0, 0.15);
+  padding: 0 4px;
+  border-radius: 2px;
+  display: inline-block;
+  margin-top: 2px;
+}
+
 .merge-icon {
   position: absolute;
   top: 4px;
@@ -609,6 +1037,8 @@ onMounted(() => {
   padding: 12px 16px;
   background: #f5f7fa;
   border-radius: 4px;
+  align-items: center;
+  flex-wrap: wrap;
 }
 
 .legend-item {
@@ -617,6 +1047,11 @@ onMounted(() => {
   gap: 8px;
   font-size: 13px;
   color: #606266;
+}
+
+.legend-tip {
+  color: #409eff;
+  font-size: 12px;
 }
 
 .legend-color {

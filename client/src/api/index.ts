@@ -84,6 +84,8 @@ export const reconciliationApi = {
     request.post<any[]>('/reconciliation/perform', { date }),
   reconcile: (id: string, reconciledBy: string, remark?: string) =>
     request.post<any>(`/reconciliation/${id}/reconcile`, { reconciledBy, remark }),
+  batchReconcile: (ids: string[], reconciledBy: string, remark?: string) =>
+    request.post<any>('/reconciliation/batch-reconcile', { ids, reconciledBy, remark }),
   stats: (date?: string) =>
     request.get<any>('/reconciliation/stats', { params: { date } })
 }

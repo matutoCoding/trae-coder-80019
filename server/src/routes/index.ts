@@ -208,6 +208,14 @@ router.post('/reconciliation/:id/reconcile', (req: Request, res: Response) => {
   } catch (e) { handleError(res, e) }
 })
 
+router.post('/reconciliation/batch-reconcile', (req: Request, res: Response) => {
+  try {
+    const { ids, reconciledBy, remark } = req.body
+    const count = ReconciliationService.batchReconcile(ids, reconciledBy, remark)
+    handleResponse(res, { count }, `成功处理 ${count} 条记录`)
+  } catch (e) { handleError(res, e) }
+})
+
 router.get('/reconciliation/stats', (req: Request, res: Response) => {
   try {
     const { date } = req.query

@@ -328,6 +328,25 @@ export class ReconciliationService {
     return this.getById(id)!
   }
 
+  static batchReconcile(ids: string[], reconciledBy: string, remark?: string): number {
+    if (!ids || ids.length === 0) {
+      throw new Error('请选择要处理的记录')
+    }
+    if (!reconciledBy) {
+      throw new Error('请输入处理人')
+    }
+
+    const ts = now()
+    const placeholders = ids.map(() => '?').join(', ')
+    const stmt = db.prepare(`
+      UPDATE reconciliation_records
+      SET status = 'reconciled', reconciled_by = ?, reconciled_at = ?, remark = COALESCE(?, remark)
+      WHERE id IN (${placeholders}) AND status = 'unmatched'
+    `)
+    const result = stmt.run(reconciledBy, ts, remark || null, ...ids)
+    return result.changes || 0
+  }
+
   static getById(id: string): ReconciliationRecord | null {
     const stmt = db.prepare('SELECT * FROM reconciliation_records WHERE id = ?')
     const row = stmt.get(id) as any
