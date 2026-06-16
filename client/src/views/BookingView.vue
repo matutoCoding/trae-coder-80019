@@ -139,7 +139,7 @@
               placeholder="选择拆分时间点"
               style="width: 100%"
               value-format="YYYY-MM-DD HH:mm:ss"
-              :disabled-date="disabledSplitDate"
+              :disabled-time="disabledSplitTime"
             />
           </el-form-item>
         </el-form>
@@ -191,11 +191,31 @@ const form = reactive({
   autoMerge: true
 })
 
+const validateTimeRange = (rule: any, value: any, callback: any) => {
+  if (!form.startTime || !form.endTime) {
+    callback()
+    return
+  }
+  const startMs = dayjs(form.startTime).valueOf()
+  const endMs = dayjs(form.endTime).valueOf()
+  if (endMs <= startMs) {
+    callback(new Error('结束时间必须晚于开始时间'))
+  } else {
+    callback()
+  }
+}
+
 const rules: FormRules = {
   stationId: [{ required: true, message: '请选择工位', trigger: 'change' }],
   vehicleId: [{ required: true, message: '请选择车辆', trigger: 'change' }],
-  startTime: [{ required: true, message: '请选择开始时间', trigger: 'change' }],
-  endTime: [{ required: true, message: '请选择结束时间', trigger: 'change' }],
+  startTime: [
+    { required: true, message: '请选择开始时间', trigger: 'change' },
+    { validator: validateTimeRange, trigger: 'change' }
+  ],
+  endTime: [
+    { required: true, message: '请选择结束时间', trigger: 'change' },
+    { validator: validateTimeRange, trigger: 'change' }
+  ],
   serviceType: [{ required: true, message: '请选择服务类型', trigger: 'change' }],
   status: [{ required: true, message: '请选择状态', trigger: 'change' }]
 }
@@ -220,12 +240,72 @@ function handleSelectionChange(selection: Booking[]) {
   selectedBookings.value = selection
 }
 
-function disabledSplitDate(date: Date) {
-  if (!splitBooking.value) return true
-  const start = dayjs(splitBooking.value.startTime).valueOf()
-  const end = dayjs(splitBooking.value.endTime).valueOf()
-  const target = date.getTime()
-  return target <= start || target >= end
+function disabledSplitTime(date: Date) {
+  if (!splitBooking.value || !date) {
+    return {
+      disabledHours: () => [],
+      disabledMinutes: () => [],
+      disabledSeconds: () => []
+    }
+  }
+
+  const start = dayjs(splitBooking.value.startTime)
+  const end = dayjs(splitBooking.value.endTime)
+  const targetDate = dayjs(date)
+
+  const startDate = start.format('YYYY-MM-DD')
+  const endDate = end.format('YYYY-MM-DD')
+  const currentDate = targetDate.format('YYYY-MM-DD')
+
+  const disabledDates = (d: Date) => {
+    const df = dayjs(d).format('YYYY-MM-DD')
+    return df < startDate || df > endDate
+  }
+
+  if (disabledDates(date)) {
+    return {
+      disabledHours: () => Array.from({ length: 24 }, (_, i) => i),
+      disabledMinutes: () => Array.from({ length: 60 }, (_, i) => i),
+      disabledSeconds: () => Array.from({ length: 60 }, (_, i) => i)
+    }
+  }
+
+  const startHour = start.hour()
+  const startMin = start.minute()
+  const endHour = end.hour()
+  const endMin = end.minute()
+
+  const disabledHours: number[] = []
+  for (let h = 0; h < 24; h++) {
+    if (currentDate === startDate && currentDate === endDate) {
+      if (h < startHour || h > endHour) disabledHours.push(h)
+    } else if (currentDate === startDate) {
+      if (h < startHour) disabledHours.push(h)
+    } else if (currentDate === endDate) {
+      if (h > endHour) disabledHours.push(h)
+    }
+  }
+
+  const disabledMinutes = (hour: number): number[] => {
+    const result: number[] = []
+    for (let m = 0; m < 60; m++) {
+      if (currentDate === startDate && currentDate === endDate) {
+        if (hour === startHour && m <= startMin) result.push(m)
+        else if (hour === endHour && m >= endMin) result.push(m)
+      } else if (currentDate === startDate) {
+        if (hour === startHour && m <= startMin) result.push(m)
+      } else if (currentDate === endDate) {
+        if (hour === endHour && m >= endMin) result.push(m)
+      }
+    }
+    return result
+  }
+
+  return {
+    disabledHours: () => disabledHours,
+    disabledMinutes,
+    disabledSeconds: () => [0]
+  }
 }
 
 function openCreateDialog() {

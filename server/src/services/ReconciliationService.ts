@@ -165,6 +165,14 @@ export class ReconciliationService {
       accountType: 'income'
     })
 
+    const allStoreTxs = StoreAccountService.list({
+      accountType: 'income'
+    })
+
+    const allPlatformTxs = PlatformTransactionService.list({
+      status: 'success'
+    })
+
     db.prepare('DELETE FROM reconciliation_records WHERE date = ?').run(date)
 
     const records: ReconciliationRecord[] = []
@@ -203,29 +211,71 @@ export class ReconciliationService {
 
     for (const pTx of platformTxs) {
       if (!matchedPlatformIds.has(pTx.id)) {
-        records.push(this.createRecord({
-          date,
-          platformTxId: pTx.id,
-          platformAmount: pTx.amount,
-          storeAmount: 0,
-          diffAmount: pTx.amount,
-          status: 'unmatched',
-          diffType: 'missing_store'
-        }))
+        const crossDateMatch = allStoreTxs.find(sTx =>
+          !matchedStoreIds.has(sTx.id) &&
+          Math.abs(pTx.amount - sTx.amount) < 0.01 &&
+          sTx.recordedAt.substring(0, 10) !== date
+        )
+
+        if (crossDateMatch) {
+          matchedPlatformIds.add(pTx.id)
+          matchedStoreIds.add(crossDateMatch.id)
+          records.push(this.createRecord({
+            date,
+            platformTxId: pTx.id,
+            storeTxId: crossDateMatch.id,
+            platformAmount: pTx.amount,
+            storeAmount: crossDateMatch.amount,
+            diffAmount: 0,
+            status: 'unmatched',
+            diffType: 'date_mismatch'
+          }))
+        } else {
+          records.push(this.createRecord({
+            date,
+            platformTxId: pTx.id,
+            platformAmount: pTx.amount,
+            storeAmount: 0,
+            diffAmount: pTx.amount,
+            status: 'unmatched',
+            diffType: 'missing_store'
+          }))
+        }
       }
     }
 
     for (const sTx of storeTxs) {
       if (!matchedStoreIds.has(sTx.id)) {
-        records.push(this.createRecord({
-          date,
-          storeTxId: sTx.id,
-          platformAmount: 0,
-          storeAmount: sTx.amount,
-          diffAmount: sTx.amount,
-          status: 'unmatched',
-          diffType: 'missing_platform'
-        }))
+        const crossDateMatch = allPlatformTxs.find(pTx =>
+          !matchedPlatformIds.has(pTx.id) &&
+          Math.abs(pTx.amount - sTx.amount) < 0.01 &&
+          pTx.paidAt.substring(0, 10) !== date
+        )
+
+        if (crossDateMatch) {
+          matchedPlatformIds.add(crossDateMatch.id)
+          matchedStoreIds.add(sTx.id)
+          records.push(this.createRecord({
+            date,
+            platformTxId: crossDateMatch.id,
+            storeTxId: sTx.id,
+            platformAmount: crossDateMatch.amount,
+            storeAmount: sTx.amount,
+            diffAmount: 0,
+            status: 'unmatched',
+            diffType: 'date_mismatch'
+          }))
+        } else {
+          records.push(this.createRecord({
+            date,
+            storeTxId: sTx.id,
+            platformAmount: 0,
+            storeAmount: sTx.amount,
+            diffAmount: sTx.amount,
+            status: 'unmatched',
+            diffType: 'missing_platform'
+          }))
+        }
       }
     }
 

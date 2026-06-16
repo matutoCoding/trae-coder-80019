@@ -7,6 +7,12 @@ export class BookingService {
   static create(data: Omit<Booking, 'id' | 'isMerged' | 'mergedFromIds' | 'createdAt' | 'updatedAt'> & { autoMerge?: boolean }): Booking {
     const { autoMerge = true, ...bookingData } = data as any
 
+    const startMs = new Date(bookingData.startTime).getTime()
+    const endMs = new Date(bookingData.endTime).getTime()
+    if (endMs <= startMs) {
+      throw new Error('结束时间必须晚于开始时间')
+    }
+
     const existingBookings = this.getByStationAndTimeRange(
       bookingData.stationId,
       bookingData.startTime,
@@ -55,25 +61,32 @@ export class BookingService {
       status: 'scheduled'
     }).filter(b => b.id !== booking.id && b.status !== 'cancelled')
 
-    const toMerge: Booking[] = []
-    let currentBooking = booking
+    const mergeChain: Booking[] = [booking]
+    let changed = true
 
-    for (const b of sameVehicleBookings) {
-      if (isTimeAdjacent(currentBooking.endTime, b.startTime)) {
-        toMerge.push(b)
-        currentBooking = b
-      } else if (isTimeAdjacent(b.endTime, currentBooking.startTime)) {
-        toMerge.unshift(b)
-        currentBooking = b
+    while (changed) {
+      changed = false
+      const chainStart = mergeChain[0].startTime
+      const chainEnd = mergeChain[mergeChain.length - 1].endTime
+
+      for (const b of sameVehicleBookings) {
+        if (mergeChain.find(m => m.id === b.id)) continue
+
+        if (isTimeAdjacent(chainEnd, b.startTime)) {
+          mergeChain.push(b)
+          changed = true
+        } else if (isTimeAdjacent(b.endTime, chainStart)) {
+          mergeChain.unshift(b)
+          changed = true
+        }
       }
     }
 
-    if (toMerge.length > 0) {
-      const allBookings = [booking, ...toMerge].sort((a, b) =>
+    if (mergeChain.length > 1) {
+      const sortedBookings = [...mergeChain].sort((a, b) =>
         new Date(a.startTime).getTime() - new Date(b.startTime).getTime()
       )
-
-      return this.mergeBookings(allBookings.map(b => b.id))
+      return this.mergeBookings(sortedBookings.map(b => b.id))
     }
 
     return booking
@@ -216,15 +229,22 @@ export class BookingService {
       throw new Error('预约不存在')
     }
 
-    if (data.startTime || data.endTime) {
-      const newStart = data.startTime || existing.startTime
-      const newEnd = data.endTime || existing.endTime
+    const newStationId = data.stationId !== undefined ? data.stationId : existing.stationId
+    const newStart = data.startTime || existing.startTime
+    const newEnd = data.endTime || existing.endTime
 
-      const overlapping = this.getByStationAndTimeRange(existing.stationId, newStart, newEnd)
+    const startMs = new Date(newStart).getTime()
+    const endMs = new Date(newEnd).getTime()
+    if (endMs <= startMs) {
+      throw new Error('结束时间必须晚于开始时间')
+    }
+
+    if (data.startTime || data.endTime || data.stationId) {
+      const overlapping = this.getByStationAndTimeRange(newStationId, newStart, newEnd)
         .filter(b => b.id !== id && b.status !== 'cancelled')
 
       if (overlapping.length > 0) {
-        throw new Error('调整后的时段与其他预约冲突')
+        throw new Error('目标工位该时段已被占用')
       }
     }
 
